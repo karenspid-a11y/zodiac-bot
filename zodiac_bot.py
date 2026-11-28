@@ -1,6 +1,6 @@
-import logging
-import asyncio
+import asyncioimport logging
 import sqlite3
+
 import random
 from datetime import datetime, timedelta
 from telegram import Update, LabeledPrice, InlineKeyboardButton, InlineKeyboardMarkup
@@ -274,41 +274,63 @@ SIGN_THEMES = {
 }
 
 def generate_advice(zodiac: str, name: str) -> str:
+    from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo(TIMEZONE))
+    weekday = now.weekday()  # 0=Mon
+    month = now.month
+
     data = SIGN_THEMES.get(zodiac, SIGN_THEMES["Овен"])
     advices = data["advice"]
-    traits = data["traits"]
 
-    # Берём больше фраз для длинного текста (~10 предложений)
-    selected = random.sample(advices, min(8, len(advices)))
+    # Сезонность
+    if month in (12, 1, 2):
+        season_note = "Зимний период располагает к более спокойному и собранному ритму."
+    elif month in (3, 4, 5):
+        season_note = "Весенняя энергия помогает начинать новое и обновляться."
+    elif month in (6, 7, 8):
+        season_note = "Летнее время поддерживает активность и открытость."
+    else:
+        season_note = "Осенний период хорошо подходит для завершения дел и подведения итогов."
+
+    # День недели
+    day_notes = [
+        "Понедельник хорошо начинать с ясного плана на неделю.",
+        "Вторник располагает к активным действиям и решениям.",
+        "Среда — удачное время для середины пути и корректировки курса.",
+        "Четверг помогает доводить начатое до хорошего результата.",
+        "Пятница позволяет завершать дела и оставлять пространство для отдыха.",
+        "Суббота больше про восстановление и личные дела.",
+        "Воскресенье полезно для спокойного планирования и заботы о себе."
+    ]
+    day_note = day_notes[weekday]
+
+    selected = random.sample(advices, min(7, len(advices)))
     sentences = []
 
-    # Мягкое вступление с именем
     intro = random.choice([
-        f"{name}, сегодня день, когда твои качества знака {zodiac} могут мягко поддержать тебя.",
+        f"{name}, сегодня день, когда качества знака {zodiac} могут мягко поддержать тебя.",
         f"Привет, {name}. Сегодня полезно опираться на то, что в тебе уже есть сильного.",
         f"{name}, давай посмотрим, как лучше провести сегодняшний день, опираясь на твой знак.",
     ])
     sentences.append(intro)
+    sentences.append(season_note)
+    sentences.append(day_note)
 
-    # Основные советы
     for a in selected:
         s = a[0].upper() + a[1:]
         if not s.endswith("."):
             s += "."
         sentences.append(s)
 
-    # Дополнительные связующие фразы для объёма и естественности
     connectors = [
         "При этом важно не торопить себя и оставлять пространство для передышки.",
         "Маленькие осознанные шаги сегодня будут ценнее больших рывков.",
         "Если что-то вызывает сопротивление, можно просто отметить это и двигаться дальше в своём темпе.",
         "Слушай себя: тело и настроение часто подсказывают, где сейчас твоя точка опоры.",
         "Не обязательно успевать всё. Достаточно сделать то, что действительно важно именно сегодня.",
-        "Доброта к себе не отменяет дела — она просто делает их легче.",
     ]
     sentences.extend(random.sample(connectors, 2))
 
-    # Заключение
     conclusions = [
         "Такой спокойный и внимательный подход поможет провести день более гармонично.",
         "К вечеру ты, скорее всего, почувствуешь, что день прошёл осмысленнее.",
@@ -325,14 +347,10 @@ def get_daily_message(zodiac: str, name: str) -> str:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     welcome = (
         "Привет! ✨\n\n"
-        "Я — твой личный бот напутствий по знаку зодиака.\n"
-        "Каждый день я буду присылать тебе мягкое и полезное сообщение: "
-        "как лучше провести день, на что обратить внимание и как опереться на свои сильные стороны.\n\n"
-        "Как это работает:\n"
-        "1. Мы немного познакомимся (имя, дата рождения и знак)\n"
-        "2. Ты выбираешь подписку или пробуешь 3 дня за 1 ⭐\n"
-        "3. Каждый день в удобное время получаешь своё напутствие\n\n"
-        "Давай начнём? Как тебя зовут? 😊"
+        "Я присылаю ежедневные напутствия по твоему знаку зодиака — "
+        "мягкие и полезные подсказки, как лучше провести день.\n\n"
+        "Сначала давай познакомимся, а потом я покажу пример того, что ты будешь получать каждый день.\n\n"
+        "Как тебя зовут? 😊"
     )
     await update.message.reply_text(welcome)
     return NAME
@@ -449,14 +467,23 @@ async def get_birthtime(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn.close()
 
     time_info = f"\nВремя рождения: {birth_time}" if birth_time else "\nВремя рождения: не указано"
-    await update.message.reply_text(
-        f"Готово!\n"
-        f"Имя: {name}\n"
-        f"Пол: {gender}\n"
-        f"Дата рождения: {birthdate}\n"
-        f"Знак зодиака: {zodiac}{time_info}\n\n"
-        f"Готово! Теперь можешь попробовать 3 дня за 1 ⭐ или сразу выбрать подписку — команда /buy"
+
+    # Пример напутствия
+    example = generate_advice(zodiac, name)
+    example_text = (
+        f"Готово, {name}! ✨\n"
+        f"Знак: {zodiac}{time_info}\n\n"
+        f"Вот как выглядит твоё напутствие на сегодня:\n\n"
+        f"{example}\n\n"
+        f"Хочешь получать такие сообщения каждый день?"
     )
+
+    keyboard = [
+        [InlineKeyboardButton("Попробовать 3 дня за 1 ⭐", callback_data="sub_trial")],
+        [InlineKeyboardButton("Подписка на месяц", callback_data="sub_1")],
+        [InlineKeyboardButton("Посмотреть все варианты", callback_data="show_buy")],
+    ]
+    await update.message.reply_text(example_text, reply_markup=InlineKeyboardMarkup(keyboard))
     return ConversationHandler.END
 
 async def buy(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -471,6 +498,21 @@ async def buy(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Выбери, как хочешь начать 💫\n\n"
         "Можно сначала попробовать 3 дня всего за 1 звезду, "
         "а потом уже выбрать удобный срок.",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+async def show_buy_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    keyboard = [
+        [InlineKeyboardButton(f"Попробовать 3 дня — 1 ⭐", callback_data="sub_trial")],
+        [InlineKeyboardButton(f"1 месяц — {PRICES[1]} ⭐", callback_data="sub_1")],
+        [InlineKeyboardButton(f"3 месяца — {PRICES[3]} ⭐", callback_data="sub_3")],
+        [InlineKeyboardButton(f"6 месяцев — {PRICES[6]} ⭐", callback_data="sub_6")],
+        [InlineKeyboardButton(f"12 месяцев — {PRICES[12]} ⭐", callback_data="sub_12")],
+    ]
+    await query.edit_message_text(
+        "Выбери удобный вариант 💫",
         reply_markup=InlineKeyboardMarkup(keyboard)
     )
 
@@ -583,8 +625,9 @@ async def set_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn.close()
     await update.message.reply_text(f"Время рассылки изменено на {hour:02d}:{minute:02d}")
 
-async def send_daily_horoscopes(context: ContextTypes.DEFAULT_TYPE):
-    now = datetime.now()
+def send_daily_horoscopes(app):
+    from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo(TIMEZONE))
     current_hour = now.hour
     current_minute = now.minute
 
@@ -601,9 +644,11 @@ async def send_daily_horoscopes(context: ContextTypes.DEFAULT_TYPE):
     for user_id, name, zodiac in users:
         try:
             msg = get_daily_message(zodiac, name)
-            await context.bot.send_message(
-                user_id,
-                f"Доброе утро, {name} ✨\n\n{msg}\n\nТвой знак: {zodiac}"
+            text = f"Доброе утро, {name} ✨\n\n{msg}\n\nТвой знак: {zodiac}"
+            # Отправляем синхронно через event loop бота
+            asyncio.run_coroutine_threadsafe(
+                app.bot.send_message(user_id, text),
+                asyncio.get_event_loop()
             )
         except Exception as e:
             logger.error(f"Не смог отправить {user_id}: {e}")
@@ -630,6 +675,7 @@ def main():
     app.add_handler(conv)
     app.add_handler(CommandHandler("buy", buy))
     app.add_handler(CallbackQueryHandler(buy_callback, pattern="^sub_"))
+    app.add_handler(CallbackQueryHandler(show_buy_callback, pattern="^show_buy$"))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("time", set_time))
     app.add_handler(PreCheckoutQueryHandler(precheckout))
