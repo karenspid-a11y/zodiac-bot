@@ -630,10 +630,10 @@ def send_daily_horoscopes(app):
     now = datetime.now(ZoneInfo(TIMEZONE))
     current_hour = now.hour
     current_minute = now.minute
+    today = now.strftime("%Y-%m-%d")
 
     conn = sqlite3.connect("users.db")
     c = conn.cursor()
-    today = now.strftime("%Y-%m-%d")
     c.execute("""
         SELECT user_id, name, zodiac FROM users 
         WHERE sub_until >= ? AND send_hour = ? AND send_minute = ?
@@ -641,17 +641,38 @@ def send_daily_horoscopes(app):
     users = c.fetchall()
     conn.close()
 
+    logger.info(f"Проверка рассылки: {current_hour:02d}:{current_minute:02d}, найдено пользователей: {len(users)}")
+
     for user_id, name, zodiac in users:
         try:
             msg = get_daily_message(zodiac, name)
-            text = f"Доброе утро, {name} ✨\n\n{msg}\n\nТвой знак: {zodiac}"
-            # Отправляем синхронно через event loop бота
-            asyncio.run_coroutine_threadsafe(
-                app.bot.send_message(user_id, text),
-                asyncio.get_event_loop()
-            )
+            text_msg = f"Доброе утро, {name} ✨\n\n{msg}\n\nТвой знак: {zodiac}"
+            # Надёжная отправка
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(app.bot.send_message(user_id, text_msg))
+            loop.close()
+            logger.info(f"Отправлено {user_id}")
         except Exception as e:
             logger.error(f"Не смог отправить {user_id}: {e}")
+
+async def test_send(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Команда /test — отправить напутствие прямо сейчас (для проверки)"""
+    user_id = update.effective_user.id
+    conn = sqlite3.connect("users.db")
+    c = conn.cursor()
+    c.execute("SELECT name, zodiac, sub_until FROM users WHERE user_id = ?", (user_id,))
+    row = c.fetchone()
+    conn.close()
+    if not row:
+        await update.message.reply_text("Сначала пройди регистрацию через /start")
+        return
+    name, zodiac, sub_until = row
+    if not sub_until or datetime.strptime(sub_until, "%Y-%m-%d") < datetime.now():
+        await update.message.reply_text("Нет активной подписки. Оформи через /buy")
+        return
+    msg = get_daily_message(zodiac, name)
+    await update.message.reply_text(f"Тестовое напутствие:\n\n{msg}\n\nТвой знак: {zodiac}")
 
 def main():
     init_db()
@@ -678,6 +699,7 @@ def main():
     app.add_handler(CallbackQueryHandler(show_buy_callback, pattern="^show_buy$"))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("time", set_time))
+    app.add_handler(CommandHandler("test", test_send))
     app.add_handler(PreCheckoutQueryHandler(precheckout))
     app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, successful_payment))
 
